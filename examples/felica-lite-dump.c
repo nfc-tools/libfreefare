@@ -4,6 +4,7 @@
 #include <nfc/nfc.h>
 
 #include <freefare.h>
+#include <freefare_internal.h>
 
 int
 main(void)
@@ -37,6 +38,10 @@ main(void)
 	    if (FELICA != freefare_get_tag_type(tags[i]))
 		continue;
 
+		unsigned char card_type = tags[i]->info.nti.nfi.abtPad[1]; // card type from PMm
+		if (card_type < 0xF0)
+			errx(EXIT_FAILURE, "Card type 0x%02x is not Lite/LiteS", card_type);
+
 	    char *uid = freefare_get_tag_uid(tags[i]);
 	    printf("Dumping %s tag %s\n", freefare_get_tag_friendly_name(tags[i]), uid);
 	    free(uid);
@@ -44,16 +49,20 @@ main(void)
 
 	    for (int block = 0x00; block < 0x0f; block++) {
 		uint8_t buffer[16];
+		bool read_fail = false;
 
 		if (felica_read(tags[i], FELICA_SC_RO, block, buffer, sizeof(buffer)) < 0)
-		    errx(EXIT_FAILURE, "Error reading block %d", block);
+		    read_fail = true;
 
 		if (block < 0x0e)
 		    printf("0x%02x\tS_PAD%d\t", block, block);
 		else
 		    printf("0x%02x\tREG\t", block);
 		for (int j = 0; j < 16; j++) {
-		    printf("%02x ", buffer[j]);
+			if (!read_fail)
+		    	printf("%02x ", buffer[j]);
+			else
+				printf("?? ");
 		}
 		printf("\n");
 	    }
@@ -64,18 +73,52 @@ main(void)
 	    int valid_bytes[] = {
 		16, 8, 16, 16, 2, 2, 2, 16, 5
 	    };
+
+		// LiteS defines MC differently
+		if (card_type > 0xF0) valid_bytes[0x88 - 0x80] = 13;
+
 	    for (int block = 0x80; block < 0x89; block++) {
 		uint8_t buffer[16];
+		bool read_fail = false;
 
 		if (felica_read(tags[i], FELICA_SC_RO, block, buffer, sizeof(buffer)) < 0)
-		    errx(EXIT_FAILURE, "Error reading block %d", block);
+		    read_fail = true;
 
 		printf("0x%02x\t%s\t", block, block_names[block - 0x80]);
 		for (int j = 0; j < valid_bytes[block - 0x80]; j++) {
-		    printf("%02x ", buffer[j]);
+			if (!read_fail)
+		    	printf("%02x ", buffer[j]);
+			else
+				printf("?? ");
 		}
 		printf("\n");
 	    }
+
+		if (card_type > 0xF0) { // LiteS exclusive
+		char *lites_block_names[] = {
+		"WCNT", "MAC_A", "STATE"
+		};
+		int lites_valid_bytes[] = {
+		3, 8, 9
+		};
+		
+		for (int block = 0x90; block < 0x93; block++) {
+		uint8_t buffer[16];
+		bool read_fail = false;
+
+		if (felica_read(tags[i], FELICA_SC_RO, block, buffer, sizeof(buffer)) < 0)
+		    read_fail = true;
+
+		printf("0x%02x\t%s\t", block, lites_block_names[block - 0x90]);
+		for (int j = 0; j < lites_valid_bytes[block - 0x90]; j++) {
+			if (!read_fail)
+		    	printf("%02x ", buffer[j]);
+			else
+				printf("?? ");
+		}
+		printf("\n");
+	    }
+		}
 	}
 
 	freefare_free_tags(tags);
